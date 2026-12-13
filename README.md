@@ -10,15 +10,47 @@ Slow or unreliable work (charging a card, sending an email) must not slow down o
 
 ## How it works
 
-```
- developer ── push image ──▶ registry
-           ── register function ──▶ api ──▶ database (accounts, functions)
+```mermaid
+flowchart LR
+    dev([developer])
+    app([customer app])
+    browser([browser])
 
- customer app ── send job ──▶ api ── route by hash(key) ──▶ queue-0 | queue-1 | queue-2
-              ◀── 202 ───────┘                                  ▲
-                                                                │ claim / heartbeat / report
-                                          runner pod: agent ──localhost──▶ customer code
- customer app ◀── webhook ── notifier ◀── finished jobs
+    subgraph platform[Conveyor]
+        registry[(registry)]
+        api[api]
+        db[(database<br/>accounts, keys, functions)]
+        console[console]
+
+        subgraph queue[queue shards]
+            q0[(queue-0)]
+            q1[(queue-1)]
+            q2[(queue-2)]
+        end
+
+        subgraph runners[runner pods, a few per function]
+            agent[agent] -- localhost --> code[customer code]
+        end
+
+        reaper[reaper]
+        notifier[notifier]
+        cleanup[cleanup]
+        prepuller[prepuller<br/>one per node]
+    end
+
+    dev -- push image --> registry
+    dev -- register function --> api
+    app -- "send job (API key, Idempotency-Key)" --> api
+    api -. 202 + job id .-> app
+    browser --> console -- same REST API --> api
+    api --> db
+    api -- route by hash of key --> queue
+    agent -- claim / heartbeat / report --> queue
+    reaper -- requeue expired leases --> queue
+    cleanup -- delete old jobs --> queue
+    queue -- finished jobs --> notifier
+    notifier -- "webhook (result + event id)" --> app
+    prepuller -- pull images ahead of time --> registry
 ```
 
 | Component | Role |
