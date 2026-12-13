@@ -2,7 +2,7 @@
 
 A hosted job platform in Java and Spring Boot. Customers push their code as container images and send jobs over an API. We run the jobs on Kubernetes and tell them the result by webhook.
 
-Built one *Kubernetes in Action* (1st edition) chapter at a time. The design, the failure analysis and every chapter's steps are in **[CONVEYOR.md](CONVEYOR.md)**.
+The full design and failure analysis are in **[CONVEYOR.md](CONVEYOR.md)**.
 
 ## Why it exists
 
@@ -65,22 +65,53 @@ make e2e       end-to-end tests against the cluster
 make clean     delete the cluster and build output
 ```
 
-## Progress
+## Guarantees
 
-| Chapter | Conveyor step | Status |
-|---|---|---|
-| 1–2 | api takes a job and replies `202` | ⬜ |
-| 3 | runner pod: agent + customer container | ⬜ |
-| 4 | leases, retries, idempotency; ReplicaSet, CronJob, DaemonSet | ⬜ |
-| 5 | notifier and webhooks; Services, Ingress | ⬜ |
-| 6 | WAL, Postgres, API keys, console | ⬜ |
-| 7 | config reload, customer secrets | ⬜ |
-| 8 | registering a function creates its runner pods | ⬜ |
-| 9 | function versions and rollback | ⬜ |
-| 10 | StatefulSet shards, routing, reject/reroute | ⬜ |
-| gRPC | agent ↔ queue over gRPC | ⬜ |
-| 11 | reaper with lease-number checks | ⬜ |
-| 12–13 | RBAC, pod security, tenant isolation | ⬜ |
-| 14–15 | resource limits, autoscaling, scale to zero | ⬜ |
-| 16–17 | scheduling, restarts under load with zero double charges | ⬜ |
-| 18 | Function CRD and operator | ⬜ |
+| If... | Conveyor... |
+|---|---|
+| the api crashes before replying and the client retries | returns the original job, not a second one (`Idempotency-Key`, scoped per customer) |
+| a worker dies mid-job | gives the job to another worker once its lease expires |
+| a worker freezes, wakes up and reports late | rejects the report: only the current lease number counts |
+| a job may still run twice (at-least-once) | passes the same job id every time, so the handler can use it as its own idempotency key |
+| the handler fails | retries with backoff up to `max_attempts`, or stops at once on a permanent failure |
+| jobs end up failed | keeps them, so the customer can re-run them after a fix |
+| a webhook delivery fails | retries it; each carries an event id so repeats can be dropped |
+| one customer floods the system | applies per-customer limits so others aren't stuck behind them |
+| a queue shard is down | per function: `reject` the job, or `reroute` it to a healthy shard |
+| a shard's disk is destroyed | loses that shard's jobs; customers re-send them (no replication, by design) |
+
+## Using it
+
+Register a function (after pushing its image to the registry):
+
+```
+POST /functions
+Authorization: Bearer <api key>
+
+{ "name": "payments", "image": "acme/payments:v1",
+  "max_attempts": 5, "when_shard_down": "reject", "min_pods": 1 }
+```
+
+Send a job:
+
+```
+POST /jobs
+Authorization: Bearer <api key>
+Idempotency-Key: order-1234
+
+{ "function": "payments", "type": "charge_card", "payload": { "amount": 4200 } }
+
+→ 202 { "job_id": "s1-42" }
+```
+
+The customer's container only answers one call from the agent:
+
+```
+POST localhost:8080/run  { "job_id": "s1-42", "type": "charge_card", "payload": {...}, "attempt": 1 }
+
+200  success, body is the result
+422  permanent failure, don't retry
+else try again later
+```
+
+The result arrives at the account's webhook URL with an event id.
