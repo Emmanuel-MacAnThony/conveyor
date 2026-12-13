@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Spring's parent gives us tested versions for every Spring library and the
+         packaging setup for runnable jars, so our poms only add what Spring doesn't cover. -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>dev.conveyor</groupId>
+    <artifactId>conveyor</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>conveyor</name>
+
+    <!-- One command at the root builds all three, in dependency order:
+         proto first, because agent and platform both use its generated classes. -->
+    <modules>
+        <module>proto</module>
+        <module>agent</module>
+        <module>platform</module>
+    </modules>
+
+    <!-- Versions live here once. The agent (gRPC client) and the queue (gRPC server)
+         must agree on gRPC and protobuf, so neither module is allowed to pick its own. -->
+    <properties>
+        <java.version>25</java.version>
+        <grpc.version>1.86.0</grpc.version>
+        <protobuf.version>4.37.0</protobuf.version>
+        <protobuf-maven-plugin.version>5.1.13</protobuf-maven-plugin.version>
+        <archunit.version>1.5.1</archunit.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>dev.conveyor</groupId>
+                <artifactId>proto</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>${grpc.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- gRPC declares an older protobuf runtime; pin ours so the runtime matches
+                 the protoc that generates the classes. -->
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>${protobuf.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>
