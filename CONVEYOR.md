@@ -165,13 +165,14 @@ rules:  (account, idempotency_key) is unique
 QUEUED ──claim──▶ LEASED ──success──▶ SUCCEEDED
    ▲                 │
    │                 ├── release (runner shutting down) ──▶ QUEUED   (attempt not counted)
-   │                 ├── "try again" error ──▶ RETRY_WAIT ──(backoff passes)──▶ QUEUED
-   │                 │        └── attempts used up ──▶ FAILED
-   │                 ├── "permanent" error ──▶ FAILED
+   │                 ├── "try again" error, attempts left ──▶ RETRY_WAIT ──(backoff passes)──▶ QUEUED
+   │                 ├── "permanent" error, or last attempt failed ──▶ FAILED
    │                 └── lease expires (no heartbeats) ──▶ QUEUED
    │
    └── customer re-runs a FAILED job ──── (from FAILED)
 ```
+
+The last attempt goes straight from LEASED to FAILED, with no RETRY_WAIT first: we already know no attempts are left, so waiting out a backoff would only delay the failure webhook. SUCCEEDED is final.
 
 ### Rules that must always hold
 
