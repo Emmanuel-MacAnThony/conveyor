@@ -36,6 +36,11 @@ These came out of the design analysis, before any code. Each one was reasoned fr
 | 17 | **Accounts and API keys are created by an admin-only endpoint. No signup page** | Signup is a product feature, not a distributed systems lesson. The key is shown once and only its hash is kept |
 | 18 | **Per function, the customer chooses `min_pods`: 0 (scale to zero) or more (always warm)** | Idle pods cost money; zero pods means the first job after a quiet spell waits for a cold start. Only the customer knows which matters more |
 | 19 | **A console in Next.js. You log in by pasting an API key; the console calls the api from its server, never from the browser** | The key stays in an httpOnly cookie, out of browser JavaScript. The console uses the same public API as customers, so it gets no special access |
+| 20 | **A webhook's event ID is the job ID plus the run number (`s1-42-run2`). A run is one start of the job by the customer (the first send, or a re-run of a failed job); retries inside a run don't change it** | The event ID must stay the same across retries of one notification, so the customer can drop repeats, but change for a new outcome. With the job ID alone, a re-run's success looks like a repeat of the earlier failure and the customer drops it |
+| 21 | **Idempotency keys are remembered for 7 days** | A customer's app can be down for more than a day and replay old requests when it comes back. Within the window a repeat returns the original job; after it, the same key makes a new job. We publish this window as part of the promise |
+| 22 | **Cleanup deletes a finished job only when its notification is done (delivered or given up) and the 7-day key window has passed. Failed jobs are kept longer, for re-runs** | Deleting earlier either loses a result the customer was never told about, or forgets a key so a late repeat runs the job again |
+| 23 | **The notifier polls the shards for jobs with `notify_status = PENDING`; shards never push to it** | The shard's only job is storing jobs safely. With push, the shard would also have to track confirmations, retry and back off. With polling, all webhook work lives in the notifier, and a notifier outage just leaves jobs `PENDING` until it's back |
+| 24 | **Each shard has a generation number, kept in Postgres and bumped whenever the shard starts on an empty disk. The job ID carries shard + generation (`s1-g2-42`). Asking for a job from an older generation returns `410 Gone`; an unknown job from the current generation returns `404`** | After a disk is lost, the shard has no memory of its old jobs, so it can't tell "never existed" from "lost". The generation in the ID lets it answer without remembering. The number lives in Postgres because the disk that would hold it is the thing that was destroyed. A shard with an empty disk and no Postgres refuses to start rather than guess its generation |
 
 ---
 
@@ -81,8 +86,8 @@ These came out of the design analysis, before any code. Each one was reasoned fr
 | **queue** (3 shards) | Stores jobs and their leases. Each shard owns its jobs on its own disk |
 | **runner pod** | Two containers: our **agent** claims jobs, heartbeats and reports; the **customer's container** runs the handler |
 | **reaper** | Requeues jobs whose lease expired; releases retries whose backoff has passed |
-| **notifier** | Sends each result to the customer's webhook URL, with retries and an event ID |
-| **cleanup** | Deletes old finished jobs (failed jobs are kept longer, for re-runs) |
+| **notifier** | Polls the shards for finished jobs not yet notified; sends each result to the customer's webhook URL, with retries and an event ID (job ID + run) |
+| **cleanup** | Deletes finished jobs once notified and past the 7-day key window (failed jobs are kept longer, for re-runs) |
 | **image pre-puller** | One per node: pulls customers' images ahead of time so new runner pods start fast |
 | **operator** (ch 18) | Turns a `Function` resource into runner pods, autoscaling and limits |
 
@@ -124,13 +129,14 @@ function
 ```
 job
 ┌───────────────────────────────────────────────────────────────┐
-│ id               s1-42           shard number + unique id      │
+│ id               s1-g2-42        shard + generation + unique id │
 │ account          acme            from the API key              │
 │ function         payments        from the customer             │
 │ type             charge_card     from the customer             │
 │ payload          {"amount": 50}  from the customer             │
 │ idempotency_key  order-42        from the customer (header)    │
 │ status           QUEUED | LEASED | RETRY_WAIT | SUCCEEDED | FAILED │
+│ run              1               +1 on each customer re-run     │
 │ attempts         2                                             │
 │ max_attempts     5               copied from the function      │
 │ lease_number     2               goes up on every handout      │
@@ -146,7 +152,7 @@ job
 
 rules:  (account, idempotency_key) is unique
         shard = hash(account + idempotency_key), or a random shard if there's no key
-        the job id carries the shard number, so GET /jobs/{id} goes straight to it
+        the job id carries the shard number and generation, so GET /jobs/{id} goes straight to it
 ```
 
 ---
