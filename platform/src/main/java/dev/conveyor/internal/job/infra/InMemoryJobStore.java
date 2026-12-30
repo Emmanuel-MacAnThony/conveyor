@@ -2,6 +2,8 @@ package dev.conveyor.internal.job.infra;
 
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
+import dev.conveyor.internal.job.usecases.StoreError;
+import dev.conveyor.internal.job.usecases.getjob.GetJobStore;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore;
 import dev.conveyor.pkg.Result;
 
@@ -14,10 +16,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * One shard held in memory. Everything is lost on restart, which is fine until ch 6
  * replaces it with the shard's log file on disk.
  *
- * <p>Implements each use case's store interface as those use cases arrive
- * (SubmitJobStore now, GetJobStore next).
+ * <p>Implements each use case's store interface as those use cases arrive.
  */
-public class InMemoryJobStore implements SubmitJobStore {
+public class InMemoryJobStore implements SubmitJobStore, GetJobStore {
 
     /** Keys are scoped per account, so the lookup is by both. */
     private record AccountKey(String account, String key) {}
@@ -61,8 +62,8 @@ public class InMemoryJobStore implements SubmitJobStore {
         return Result.ok(outcome);
     }
 
-    /** Not part of any use case yet; GET /jobs/{id} will declare it in its own interface. */
-    public Optional<Job> get(JobId id) {
-        return Optional.ofNullable(jobs.get(id));
+    @Override
+    public Result<Optional<Job>, StoreError> get(JobId id) {
+        return Result.ok(Optional.ofNullable(jobs.get(id)));
     }
 }

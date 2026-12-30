@@ -1,6 +1,7 @@
 package dev.conveyor.apps.api;
 
 import dev.conveyor.internal.job.infra.InMemoryJobStore;
+import dev.conveyor.internal.job.usecases.getjob.GetJob;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJob;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,5 +33,11 @@ class ApiWiring {
     @Bean
     SubmitJob submitJob(InMemoryJobStore jobStore, Clock clock) {
         return new SubmitJob(jobStore, clock);
+    }
+
+    // Same store object as SubmitJob, so a job submitted is a job you can read back.
+    @Bean
+    GetJob getJob(InMemoryJobStore jobStore) {
+        return new GetJob(jobStore);
     }
 }

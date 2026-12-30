@@ -2,8 +2,11 @@ package dev.conveyor.internal.job.usecases.submitjob;
 
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
+import dev.conveyor.internal.api.rest.SubmitJobController;
 import dev.conveyor.internal.job.domain.JobStatus;
 import dev.conveyor.internal.job.infra.InMemoryJobStore;
+import dev.conveyor.internal.job.usecases.StoreError;
+import dev.conveyor.internal.job.usecases.StoreError.Unavailable;
 import dev.conveyor.internal.job.usecases.submitjob.Accepted.Created;
 import dev.conveyor.internal.job.usecases.submitjob.Accepted.Existing;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitError.InvalidRequest;
@@ -12,8 +15,6 @@ import dev.conveyor.internal.job.usecases.submitjob.SubmitError.StoreUnavailable
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.InsertResult;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.InsertResult.Duplicate;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.InsertResult.Inserted;
-import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.StoreError;
-import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.StoreError.Unavailable;
 import dev.conveyor.pkg.Result;
 import dev.conveyor.pkg.Result.Err;
 import dev.conveyor.pkg.Result.Ok;
@@ -272,12 +273,12 @@ class SubmitJobTest {
                 Job job = job(store.nextId(), "acme", Optional.of("order-42"));
 
                 assertThat(store.insert(job)).isEqualTo(Result.ok(new Inserted()));
-                assertThat(store.get(job.id())).contains(job);
+                assertThat(stored(job.id())).contains(job);
             }
 
             @Test
             void unknownIdIsEmpty() {
-                assertThat(store.get(new JobId("s0-g1-999"))).isEmpty();
+                assertThat(stored(new JobId("s0-g1-999"))).isEmpty();
             }
         }
 
@@ -293,7 +294,7 @@ class SubmitJobTest {
                 Result<InsertResult, StoreError> result = store.insert(second);
 
                 assertThat(result).isEqualTo(Result.ok(new Duplicate(first)));
-                assertThat(store.get(second.id())).isEmpty();
+                assertThat(stored(second.id())).isEmpty();
             }
 
             // Keys are scoped per account: acme's order-42 says nothing about bolt's.
@@ -336,7 +337,7 @@ class SubmitJobTest {
                         .<Callable<InsertResult>>map(job -> () -> valueOf(store.insert(job)))
                         .toList());
 
-                List<Job> stored = jobs.stream().filter(job -> store.get(job.id()).isPresent()).toList();
+                List<Job> stored = jobs.stream().filter(job -> stored(job.id()).isPresent()).toList();
                 assertThat(stored).hasSize(1);
                 assertThat(results).filteredOn(r -> r instanceof Inserted).hasSize(1);
                 assertThat(results).filteredOn(r -> r instanceof Duplicate).hasSize(THREADS - 1)
@@ -388,6 +389,13 @@ class SubmitJobTest {
             }
         }
 
+        private Optional<Job> stored(JobId id) {
+            return switch (store.get(id)) {
+                case Ok(Optional<Job> job) -> job;
+                case Err(StoreError error) -> throw new AssertionError("in-memory store failed: " + error);
+            };
+        }
+
         /** The in-memory store never fails, so every insert here must come back Ok. */
         private static InsertResult valueOf(Result<InsertResult, StoreError> result) {
             return switch (result) {
@@ -404,7 +412,7 @@ class SubmitJobTest {
 
     // ──────────────────────────────────────────────────────────────────────────────
     @Nested
-    @WebMvcTest
+    @WebMvcTest(SubmitJobController.class)
     class Http {
 
         /**

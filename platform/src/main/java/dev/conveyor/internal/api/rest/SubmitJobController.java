@@ -30,14 +30,16 @@ import java.util.Optional;
 /**
  * {@code POST /jobs}. Translates HTTP into a SubmitJob call and the result back into HTTP.
  * No decisions are made here; they all live in SubmitJob.
+ *
+ * <p>One controller per use case, so each use case's HTTP test loads only its own controller.
  */
 @RestController
-class JobController {
+public class SubmitJobController {
 
-    private static final Logger LOG = LoggerFactory.getLogger(JobController.class);
+    private static final Logger LOG = LoggerFactory.getLogger(SubmitJobController.class);
 
     /** Until API keys exist (ch 6), every request belongs to this account. */
-    static final String DEMO_ACCOUNT = "demo";
+    public static final String DEMO_ACCOUNT = "demo";
 
     /**
      * The body as the customer sent it. The payload stays a raw JSON tree because we never
@@ -49,7 +51,7 @@ class JobController {
 
     private final SubmitJob submitJob;
 
-    JobController(SubmitJob submitJob) {
+    SubmitJobController(SubmitJob submitJob) {
         this.submitJob = submitJob;
     }
 

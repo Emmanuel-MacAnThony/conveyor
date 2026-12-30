@@ -8,7 +8,7 @@ import dev.conveyor.internal.job.usecases.submitjob.SubmitError.KeyReused;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitError.StoreUnavailable;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.InsertResult.Duplicate;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.InsertResult.Inserted;
-import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore.StoreError.Unavailable;
+import dev.conveyor.internal.job.usecases.StoreError.Unavailable;
 import dev.conveyor.pkg.Result;
 import dev.conveyor.pkg.Result.Err;
 import dev.conveyor.pkg.Result.Ok;

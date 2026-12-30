@@ -2,6 +2,7 @@ package dev.conveyor.internal.job.usecases.submitjob;
 
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
+import dev.conveyor.internal.job.usecases.StoreError;
 import dev.conveyor.pkg.Result;
 
 /**
@@ -34,10 +35,5 @@ public interface SubmitJobStore {
 
         /** Nothing was saved: the key already belongs to {@code existing}. */
         record Duplicate(Job existing) implements InsertResult {}
-    }
-
-    sealed interface StoreError {
-        /** Nothing could be stored: disk error, shard down, timeout. */
-        record Unavailable(String reason) implements StoreError {}
     }
 }
