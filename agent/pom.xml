@@ -27,6 +27,13 @@
             <artifactId>spring-boot-starter</artifactId>
         </dependency>
 
+        <!-- To build the job JSON for the customer safely (escaping, payload kept as an
+             object). Version comes from Spring Boot's BOM. -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
