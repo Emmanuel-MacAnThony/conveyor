@@ -4,10 +4,13 @@
 # Needs JDK 25+ on JAVA_HOME, Docker, kind and kubectl.
 
 CLUSTER := conveyor
-IMAGES  := conveyor/agent conveyor/platform
+# A fixed tag, never :latest. With :latest Kubernetes always tries to pull from a registry,
+# and the pod fails with ErrImagePull because kind only has the image locally.
+TAG     := dev
+IMAGES  := conveyor/agent:$(TAG) conveyor/platform:$(TAG)
 MVN     := ./mvnw -B
 
-.PHONY: test build images cluster load deploy e2e clean
+.PHONY: test build images image-check cluster load deploy e2e clean
 
 ## Inner loop: compile and test everything. No Docker images, no Kubernetes.
 test:
@@ -19,8 +22,12 @@ build:
 
 ## Images are built from the repo root because each needs the root pom.
 images:
-	docker build -f agent/Dockerfile    -t conveyor/agent    .
-	docker build -f platform/Dockerfile -t conveyor/platform .
+	docker build -f agent/Dockerfile    -t conveyor/agent:$(TAG)    .
+	docker build -f platform/Dockerfile -t conveyor/platform:$(TAG) .
+
+## Tests for the platform image: builds it, runs it, checks it from outside.
+image-check:
+	./scripts/check-image.sh
 
 ## Create the local cluster once (1 control plane + 3 workers).
 cluster:

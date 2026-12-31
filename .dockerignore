@@ -1,0 +1,20 @@
+# Everything sent to `docker build` is the build context. Keep it to what images need:
+# faster builds, and nothing private can end up in a layer by mistake.
+
+# Secrets never leave this machine, not even into the build context.
+.env
+*.env
+**/.env
+**/*.env
+secrets/
+
+# Build output and caches: images rebuild these from source.
+**/target/
+**/node_modules/
+**/.next/
+
+# Repo and editor files.
+.git/
+.idea/
+.vscode/
+**/.DS_Store

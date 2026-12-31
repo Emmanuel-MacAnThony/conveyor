@@ -57,11 +57,23 @@
         <finalName>platform</finalName>
         <plugins>
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <!-- Maven copies the pom into every jar by default. In an image
+                             that lists our exact dependencies and versions: a free
+                             shopping list for anyone looking for a vulnerable library. -->
+                        <addMavenDescriptor>false</addMavenDescriptor>
+                    </archive>
+                </configuration>
+            </plugin>
+            <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
                     <!-- The jar has several mains. ZIP layout lets each Deployment pick
-                         one at start-up with -Dloader.main=...; ApiApplication is only
+                         one at start-up with LOADER_MAIN (or -Dloader.main); ApiApplication is only
                          the fallback when none is given. -->
                     <layout>ZIP</layout>
                     <mainClass>dev.conveyor.apps.api.ApiApplication</mainClass>
