@@ -8,13 +8,13 @@ import java.util.Optional;
  *
  * <p>The idempotency key lives on the job itself, not in a separate table, so the job and
  * its key are saved in one write. Two writes could crash in between, leaving a job without
- * its key, and the customer's retry would then create a duplicate (decision 6).
+ * its key, and the customer's retry would then create a duplicate.
  *
  * @param payload the customer's input as compact JSON text. Plain text keeps this record
  *                free of any JSON library; the REST layer does the parsing.
  * @param run     how many times the customer has started this job (1, then +1 per re-run).
  *                Part of the webhook event id, so a re-run's result isn't mistaken for a
- *                repeat of the earlier one (decision 20).
+ *                repeat of the earlier one.
  */
 public record Job(
         JobId id,

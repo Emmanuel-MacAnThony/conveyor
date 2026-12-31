@@ -16,3 +16,6 @@ secrets/
 # Console (Next.js)
 node_modules/
 .next/
+
+# Private plan; stays on this machine
+CONVEYOR.md

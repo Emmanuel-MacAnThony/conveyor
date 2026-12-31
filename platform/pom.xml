@@ -11,11 +11,11 @@
 
     <!-- Everything except the agent: api, queue, reaper, notifier, cleanup, prepuller,
          operator. One jar, one image; each Deployment picks its role's main class.
-         Libraries are added in the chapter that needs them, not before:
-           ch 6  Postgres driver, Flyway, Spring Security
-           ch 8  fabric8 Kubernetes client
-           gRPC stage  grpc-netty-shaded
-           ch 18 Java Operator SDK -->
+         Libraries are added in the milestone that needs them, not before:
+           accounts and keys    Postgres driver, Flyway, Spring Security
+           function register    fabric8 Kubernetes client
+           gRPC                 grpc-netty-shaded
+           operator             Java Operator SDK -->
     <artifactId>platform</artifactId>
 
     <dependencies>
@@ -28,7 +28,7 @@
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <!-- Health endpoints: Kubernetes uses them to decide when to restart a pod
-             or send it traffic (ch 4). -->
+             or send it traffic. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>

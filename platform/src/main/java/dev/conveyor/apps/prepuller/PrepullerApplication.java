@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * Runs on every node and downloads customers' images ahead of time, so runner pods start fast.
  *
- * <p>Scans only its own package for now. Each chapter adds the internal packages
+ * <p>Scans only its own package for now. Each milestone adds the internal packages
  * this role needs, so a pod starts its own piece and nothing else.
  */
 @SpringBootApplication

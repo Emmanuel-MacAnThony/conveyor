@@ -27,7 +27,7 @@ import java.util.Optional;
  */
 public class SubmitJob {
 
-    /** Until functions exist (ch 3–4), every job gets this. Later it's copied from the function. */
+    /** Until functions can be registered, every job gets this. Later it's copied from the function. */
     static final int DEFAULT_MAX_ATTEMPTS = 5;
 
     private static final int MAX_KEY_LENGTH = 255;

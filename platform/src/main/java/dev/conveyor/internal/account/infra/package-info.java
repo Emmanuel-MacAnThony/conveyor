@@ -1,4 +1,4 @@
 /**
- * Postgres for accounts and key hashes (ch 6).
+ * Postgres for accounts and key hashes.
  */
 package dev.conveyor.internal.account.infra;

@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * Runs on a schedule, deletes old finished jobs, then exits. Failed jobs are kept longer for re-runs.
  *
- * <p>Scans only its own package for now. Each chapter adds the internal packages
+ * <p>Scans only its own package for now. Each milestone adds the internal packages
  * this role needs, so a pod starts its own piece and nothing else.
  */
 @SpringBootApplication

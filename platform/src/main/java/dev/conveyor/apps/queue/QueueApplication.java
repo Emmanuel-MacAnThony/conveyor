@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * One queue shard: stores jobs on its own disk and hands them out with leases.
  *
- * <p>Scans only its own package for now. Each chapter adds the internal packages
+ * <p>Scans only its own package for now. Each milestone adds the internal packages
  * this role needs, so a pod starts its own piece and nothing else.
  */
 @SpringBootApplication

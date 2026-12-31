@@ -10,7 +10,7 @@ public enum JobStatus {
 
     /**
      * True if a job may go from this status to {@code next}: only the arrows in the
-     * lifecycle diagram (CONVEYOR.md).
+     * lifecycle.
      *
      * <p>Answers yes or no instead of throwing, because only the caller knows what a refused
      * move means. Re-running a job that succeeded is the customer's mistake (an error value,

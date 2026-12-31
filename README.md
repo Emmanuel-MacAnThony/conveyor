@@ -2,8 +2,6 @@
 
 A hosted job platform in Java and Spring Boot. Customers push their code as container images and send jobs over an API. We run the jobs on Kubernetes and tell them the result by webhook.
 
-The full design and failure analysis are in **[CONVEYOR.md](CONVEYOR.md)**.
-
 ## Why it exists
 
 Slow or unreliable work (charging a card, sending an email) must not slow down or break a customer's request. The customer's app sends a job, we save it and reply `202` straight away, and workers run it in the background with the customer's own code.

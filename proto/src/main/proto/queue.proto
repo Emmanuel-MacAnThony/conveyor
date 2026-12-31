@@ -1,5 +1,5 @@
 // The contract between the agent (client) and the queue (server).
-// Agents talk to the queue over HTTP until the gRPC stage (after ch 10);
+// Agents talk to the queue over HTTP until the gRPC stage;
 // the messages and service are designed there, not before.
 syntax = "proto3";
 

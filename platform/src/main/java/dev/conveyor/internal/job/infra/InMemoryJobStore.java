@@ -13,8 +13,8 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * One shard held in memory. Everything is lost on restart, which is fine until ch 6
- * replaces it with the shard's log file on disk.
+ * One shard held in memory. Everything is lost on restart, which is fine until it is
+ * replaced by the shard's log file on disk.
  *
  * <p>Implements each use case's store interface as those use cases arrive.
  */
@@ -39,7 +39,7 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore {
         return JobId.of(shard, generation, sequence.incrementAndGet());
     }
 
-    /** Memory can't be "down", so this store never returns Err. The disk store in ch 6 will. */
+    /** Memory can't be "down", so this store never returns Err. The disk store will. */
     @Override
     public Result<InsertResult, StoreError> insert(Job job) {
         if (job.idempotencyKey().isEmpty()) {

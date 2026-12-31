@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
  *
  * <p>The shard is in the id so {@code GET /jobs/{id}} goes straight to the one shard that
  * holds the job. The generation is in it so a shard rebuilt on an empty disk can tell a job
- * it lost (older generation → 410 Gone) from one that never existed (404). Decision 24.
+ * it lost (older generation → 410 Gone) from one that never existed (404).
  */
 public record JobId(String value) {
 

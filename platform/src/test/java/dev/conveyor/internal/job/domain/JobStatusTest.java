@@ -18,7 +18,7 @@ import static dev.conveyor.internal.job.domain.JobStatus.RETRY_WAIT;
 import static dev.conveyor.internal.job.domain.JobStatus.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The lifecycle: which status moves are allowed. Matches the diagram in CONVEYOR.md. */
+/** The lifecycle: which status moves are allowed. */
 class JobStatusTest {
 
     record Move(JobStatus from, JobStatus to) {
@@ -68,7 +68,7 @@ class JobStatusTest {
         assertThat(refusedMoves().count()).isEqualTo(18);
     }
 
-    // A finished job stays finished. Re-run applies to FAILED only (decision 13).
+    // A finished job stays finished. Re-run applies to FAILED only.
     @Test
     void succeededIsFinal() {
         for (JobStatus next : JobStatus.values()) {

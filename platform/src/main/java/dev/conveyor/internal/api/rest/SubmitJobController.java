@@ -38,7 +38,7 @@ public class SubmitJobController {
 
     private static final Logger LOG = LoggerFactory.getLogger(SubmitJobController.class);
 
-    /** Until API keys exist (ch 6), every request belongs to this account. */
+    /** Until API keys exist, every request belongs to this account. */
     public static final String DEMO_ACCOUNT = "demo";
 
     /**

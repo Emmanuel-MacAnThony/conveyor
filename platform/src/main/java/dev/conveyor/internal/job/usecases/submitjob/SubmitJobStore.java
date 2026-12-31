@@ -10,7 +10,7 @@ import dev.conveyor.pkg.Result;
  * own small interface like this; the real store implements all of them.
  *
  * <p>SubmitJobTest mocks this interface in its Logic tests and trusts the guarantees below.
- * Its Store tests prove them against the real store (in memory now, the disk log from ch 6).
+ * Its Store tests prove them against the real store (in memory now, the disk log later).
  */
 public interface SubmitJobStore {
 

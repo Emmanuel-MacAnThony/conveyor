@@ -10,7 +10,7 @@ import java.time.Clock;
 
 /**
  * Builds the api role's objects and plugs them together. This is the only place that knows
- * SubmitJob's store is the in-memory one; swapping it for the disk log in ch 6 is a change
+ * SubmitJob's store is the in-memory one; swapping it for the disk log is a change
  * here and nowhere else.
  *
  * <p>Use cases are plain Java with no Spring annotations (the ArchUnit rule), so they're
@@ -21,7 +21,7 @@ class ApiWiring {
 
     @Bean
     InMemoryJobStore jobStore() {
-        // Shard 0, generation 1: a single in-memory shard until real shards exist (ch 6/10).
+        // Shard 0, generation 1: a single in-memory shard until real shards exist.
         return new InMemoryJobStore(0, 1);
     }
 

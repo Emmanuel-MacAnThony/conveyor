@@ -62,7 +62,7 @@ import static org.mockito.Mockito.when;
  * <ul>
  *   <li>{@link Logic}: what SubmitJob decides. The store is mocked.</li>
  *   <li>{@link Store}: the guarantees Logic takes on trust (atomic key check, unique ids),
- *       proven against the real in-memory store. The disk store in ch 6 must pass these too.</li>
+ *       proven against the real in-memory store. The disk store must pass these too.</li>
  *   <li>{@link Http}: {@code POST /jobs}, HTTP in and out. SubmitJob is mocked.</li>
  * </ul>
  */
@@ -546,7 +546,7 @@ class SubmitJobTest {
                         .content(VALID_BODY))
                         .hasStatus(202);
 
-                // Until API keys exist (ch 6), every request belongs to the demo account.
+                // Until API keys exist, every request belongs to the demo account.
                 assertThat(sentCommand()).isEqualTo(new SubmitJobCommand(
                         "demo", Optional.of("order-42"), "payments", "charge_card", Optional.of("{\"amount\":50}")));
             }
