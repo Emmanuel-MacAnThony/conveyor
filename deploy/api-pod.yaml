@@ -5,6 +5,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: api
+  namespace: conveyor     # ours, apart from customers' runner pods
   labels:
     app: api
 spec:

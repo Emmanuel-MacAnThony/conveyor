@@ -1,0 +1,14 @@
+# One namespace for our platform, one per customer. Namespaces are where per-customer rules
+# attach (quotas, network policies, pod security), so a customer's runner pods live in
+# their own namespace, not in ours.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: conveyor          # our platform: api, queue, ...
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-demo       # the demo customer's runner pods
+  labels:
+    account: demo

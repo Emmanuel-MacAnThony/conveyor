@@ -1,0 +1,30 @@
+# The runner pod for customer demo's function "hash": our agent and the customer's handler
+# in one pod. They share the pod's network, so the agent reaches the handler on
+# localhost:8080. They don't share files or processes.
+#
+# A bare pod: nothing recreates it if it's deleted. A controller takes over later.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: runner-demo-hash
+  # The customer's namespace, not ours: the pod runs the customer's code, and the rules
+  # that contain that code (quota, network, pod security) are per customer.
+  namespace: tenant-demo
+  labels:
+    # What network policies and `kubectl get pods -l ...` will select on.
+    app: runner
+    account: demo
+    function: hash
+spec:
+  containers:
+    - name: agent
+      image: conveyor/agent:dev
+      # kind only has these images because `make load` copied them in.
+      imagePullPolicy: IfNotPresent
+      # No settings needed: the agent's default customer URL is http://localhost:8080.
+    - name: handler
+      image: demo/hash:dev
+      imagePullPolicy: IfNotPresent
+      ports:
+        - name: http
+          containerPort: 8080
