@@ -7,10 +7,10 @@ CLUSTER := conveyor
 # A fixed tag, never :latest. With :latest Kubernetes always tries to pull from a registry,
 # and the pod fails with ErrImagePull because kind only has the image locally.
 TAG     := dev
-IMAGES  := conveyor/agent:$(TAG) conveyor/platform:$(TAG)
+IMAGES  := conveyor/agent:$(TAG) conveyor/platform:$(TAG) demo/hash:$(TAG)
 MVN     := ./mvnw -B
 
-.PHONY: test build images image-check cluster load deploy e2e clean
+.PHONY: test build images image-check agent-image-check cluster load deploy e2e clean
 
 ## Inner loop: compile and test everything. No Docker images, no Kubernetes.
 test:
@@ -24,10 +24,15 @@ build:
 images:
 	docker build -f agent/Dockerfile    -t conveyor/agent:$(TAG)    .
 	docker build -f platform/Dockerfile -t conveyor/platform:$(TAG) .
+	docker build -f customers/demo/hash/Dockerfile -t demo/hash:$(TAG) customers/demo
 
 ## Tests for the platform image: builds it, runs it, checks it from outside.
 image-check:
 	./scripts/check-image.sh
+
+## Tests for the agent image: runs it beside the demo handler, as in a runner pod.
+agent-image-check:
+	./scripts/check-agent-image.sh
 
 ## Create the local cluster once (1 control plane + 3 workers).
 cluster:
