@@ -584,6 +584,7 @@ The chapter where the queue logic is built.
 **Tests first**
 - Registering a function produces a runner Deployment with the right image, labels and namespace (against a fake Kubernetes client).
 - A claimed job records `ran_on`.
+- `POST /jobs` for a function the account hasn't registered → `404 function_not_found`, and nothing is saved. Another account's function counts as unregistered. The job's `max_attempts` comes from the function instead of the fixed 5. (Until now submit accepts any function name.)
 
 **Build:** the fabric8 Kubernetes client in `api`; `ran_on` in the agent.
 

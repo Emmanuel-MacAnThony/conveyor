@@ -1,0 +1,22 @@
+# The api as a single bare pod: the smallest thing that runs our image in the cluster.
+# Nothing restarts it on another node if its node dies, and nothing scales it. A
+# controller (ReplicaSet, then Deployment) takes over that job in later chapters.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: api
+  labels:
+    app: api
+spec:
+  containers:
+    - name: api
+      image: conveyor/platform:dev
+      # kind nodes only have the image because `make load` copied it in. IfNotPresent
+      # uses that copy and only pulls if it's missing. With Always (the default for
+      # :latest) the pod would sit in ErrImagePull, looking for it on Docker Hub.
+      imagePullPolicy: IfNotPresent
+      ports:
+        # Documentation only, like EXPOSE: the app listens on 8080 whether this is here
+        # or not. It names the port for humans and for kubectl port-forward.
+        - name: http
+          containerPort: 8080
