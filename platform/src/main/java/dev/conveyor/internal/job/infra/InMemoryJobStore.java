@@ -44,10 +44,10 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
     /** Every job, by id. The job always stays here; claiming only updates it in place. */
     private final ConcurrentMap<JobId, Job> jobs = new ConcurrentHashMap<>();
     /**
-     * Idempotency keys. Holds the job as first saved; only its id and request fields are
-     * ever read from here, and those never change, so later status changes needn't be copied.
+     * Idempotency keys, pointing at the job's id. Only the id, never a copy of the job:
+     * `jobs` is the one source of truth, so a claim or a reap can't leave a stale copy here.
      */
-    private final ConcurrentMap<AccountKey, Job> jobsByKey = new ConcurrentHashMap<>();
+    private final ConcurrentMap<AccountKey, JobId> jobsByKey = new ConcurrentHashMap<>();
     /**
      * One line of waiting job ids per function, oldest first. poll() takes and removes the
      * front id in one step, so each id goes to exactly one claimer: that single step is
@@ -75,17 +75,18 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
         }
 
         // computeIfAbsent is the atomic step: for one key, only one caller's function runs,
-        // and every other caller waits for it and then gets the job it stored. The job is
+        // and every other caller waits for it and then gets the id it stored. The job is
         // added to `jobs` inside that step, so a caller told "Duplicate" can always read it.
         AccountKey accountKey = new AccountKey(job.account(), job.idempotencyKey().get());
-        Job owner = jobsByKey.computeIfAbsent(accountKey, unused -> {
+        JobId ownerId = jobsByKey.computeIfAbsent(accountKey, unused -> {
             jobs.put(job.id(), job);
-            return job;
+            return job.id();
         });
 
-        if (!owner.id().equals(job.id())) {
+        if (!ownerId.equals(job.id())) {
             // A retry of a job we already have: it's already in the line, don't add it again.
-            return Result.ok(new InsertResult.Duplicate(owner));
+            // Always found: the job went into `jobs` before its key went in here.
+            return Result.ok(new InsertResult.Duplicate(jobs.get(ownerId)));
         }
         enqueue(job);
         return Result.ok(new InsertResult.Inserted());
