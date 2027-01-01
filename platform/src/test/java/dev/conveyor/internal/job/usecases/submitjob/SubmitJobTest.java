@@ -248,7 +248,7 @@ class SubmitJobTest {
         /** Built with the record constructor, so these tests don't depend on Job.queued. */
         private static Job originalJob(String function, String type, String payload) {
             return new Job(ORIGINAL_ID, "demo", Optional.of("order-42"), function, type, payload,
-                    JobStatus.QUEUED, 0, 5, 0, 1, NOW.minusSeconds(60));
+                    JobStatus.QUEUED, 0, 5, 0, Optional.empty(), 1, NOW.minusSeconds(60));
         }
     }
 
@@ -406,7 +406,7 @@ class SubmitJobTest {
 
         private static Job job(JobId id, String account, Optional<String> key) {
             return new Job(id, account, key, "payments", "charge_card", "{\"amount\":50}",
-                    JobStatus.QUEUED, 0, 5, 0, 1, NOW);
+                    JobStatus.QUEUED, 0, 5, 0, Optional.empty(), 1, NOW);
         }
     }
 

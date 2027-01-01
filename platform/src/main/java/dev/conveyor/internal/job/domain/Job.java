@@ -12,6 +12,9 @@ import java.util.Optional;
  *
  * @param payload the customer's input as compact JSON text. Plain text keeps this record
  *                free of any JSON library; the REST layer does the parsing.
+ * @param leaseExpiresAt when the current worker's lease runs out, judged by the queue's
+ *                clock. Empty unless LEASED. Heartbeats push it forward; once it passes,
+ *                the job is handed to another worker.
  * @param run     how many times the customer has started this job (1, then +1 per re-run).
  *                Part of the webhook event id, so a re-run's result isn't mistaken for a
  *                repeat of the earlier one.
@@ -27,6 +30,7 @@ public record Job(
         int attempts,
         int maxAttempts,
         long leaseNumber,
+        Optional<Instant> leaseExpiresAt,
         int run,
         Instant createdAt) {
 
@@ -35,7 +39,25 @@ public record Job(
                              String function, String type, String payload,
                              int maxAttempts, Instant createdAt) {
         return new Job(id, account, idempotencyKey, function, type, payload,
-                JobStatus.QUEUED, 0, maxAttempts, 0, 1, createdAt);
+                JobStatus.QUEUED, 0, maxAttempts, 0, Optional.empty(), 1, createdAt);
+    }
+
+    /**
+     * This job, handed to a worker: LEASED, with a new lease number, one more attempt, and
+     * a lease that runs out at {@code leaseExpiresAt}.
+     */
+    public Job claimed(Instant leaseExpiresAt) {
+        // Only a QUEUED job can be claimed. Anything else reaching here is our bug (an id
+        // in the line whose job isn't waiting), so fail loudly rather than lease it twice.
+        if (!status.canMoveTo(JobStatus.LEASED)) {
+            throw new IllegalStateException("job " + id + " can't be claimed: it's " + status);
+        }
+        // The attempt counts now, at claim, not when a failure is reported: a job that
+        // crashes its worker every time never gets to report anything, and would
+        // otherwise be retried forever. A release (job never ran) gives the attempt back.
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                JobStatus.LEASED, attempts + 1, maxAttempts,
+                leaseNumber + 1, Optional.of(leaseExpiresAt), run, createdAt);
     }
 
     /**

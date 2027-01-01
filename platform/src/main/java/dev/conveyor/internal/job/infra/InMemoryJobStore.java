@@ -3,12 +3,15 @@ package dev.conveyor.internal.job.infra;
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
 import dev.conveyor.internal.job.usecases.StoreError;
+import dev.conveyor.internal.job.usecases.claimjob.ClaimJobStore;
 import dev.conveyor.internal.job.usecases.getjob.GetJobStore;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore;
 import dev.conveyor.pkg.Result;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -18,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Implements each use case's store interface as those use cases arrive.
  */
-public class InMemoryJobStore implements SubmitJobStore, GetJobStore {
+public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobStore {
 
     /** Keys are scoped per account, so the lookup is by both. */
     private record AccountKey(String account, String key) {}
@@ -26,8 +29,25 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore {
     private final int shard;
     private final long generation;
     private final AtomicLong sequence = new AtomicLong();
+    /**
+     * Which line a job waits in. The account is part of it because two customers can both
+     * have a function called "hash", and must never get each other's jobs.
+     */
+    private record FunctionKey(String account, String function) {}
+
+    /** Every job, by id. The job always stays here; claiming only updates it in place. */
     private final ConcurrentMap<JobId, Job> jobs = new ConcurrentHashMap<>();
+    /**
+     * Idempotency keys. Holds the job as first saved; only its id and request fields are
+     * ever read from here, and those never change, so later status changes needn't be copied.
+     */
     private final ConcurrentMap<AccountKey, Job> jobsByKey = new ConcurrentHashMap<>();
+    /**
+     * One line of waiting job ids per function, oldest first. poll() takes and removes the
+     * front id in one step, so each id goes to exactly one claimer: that single step is
+     * what makes claiming safe, with no lock of ours.
+     */
+    private final ConcurrentMap<FunctionKey, ConcurrentLinkedQueue<JobId>> ready = new ConcurrentHashMap<>();
 
     public InMemoryJobStore(int shard, long generation) {
         this.shard = shard;
@@ -44,6 +64,7 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore {
     public Result<InsertResult, StoreError> insert(Job job) {
         if (job.idempotencyKey().isEmpty()) {
             jobs.put(job.id(), job);
+            enqueue(job);
             return Result.ok(new InsertResult.Inserted());
         }
 
@@ -56,14 +77,42 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore {
             return job;
         });
 
-        InsertResult outcome = owner.id().equals(job.id())
-                ? new InsertResult.Inserted()
-                : new InsertResult.Duplicate(owner);
-        return Result.ok(outcome);
+        if (!owner.id().equals(job.id())) {
+            // A retry of a job we already have: it's already in the line, don't add it again.
+            return Result.ok(new InsertResult.Duplicate(owner));
+        }
+        enqueue(job);
+        return Result.ok(new InsertResult.Inserted());
+    }
+
+    @Override
+    public Result<Optional<Job>, StoreError> claimNext(String account, String function, Instant leaseExpiresAt) {
+        ConcurrentLinkedQueue<JobId> line = ready.get(new FunctionKey(account, function));
+        if (line == null) {
+            return Result.ok(Optional.empty());     // this function has never had a job
+        }
+        // The one step that decides ownership. Two claimers can't both get this id.
+        JobId id = line.poll();
+        if (id == null) {
+            return Result.ok(Optional.empty());     // nothing waiting right now
+        }
+        // From here the job is ours; this just records it. computeIfPresent updates the job
+        // atomically, so a heartbeat or the reaper touching the same job can't interleave.
+        Job claimed = jobs.computeIfPresent(id, (unused, job) -> job.claimed(leaseExpiresAt));
+        return Result.ok(Optional.ofNullable(claimed));
     }
 
     @Override
     public Result<Optional<Job>, StoreError> get(JobId id) {
         return Result.ok(Optional.ofNullable(jobs.get(id)));
+    }
+
+    /**
+     * Puts a saved job at the back of its function's line. Always called after the job is in
+     * {@code jobs}, so any id a claimer takes from a line has a job behind it.
+     */
+    private void enqueue(Job job) {
+        ready.computeIfAbsent(new FunctionKey(job.account(), job.function()), unused -> new ConcurrentLinkedQueue<>())
+                .add(job.id());
     }
 }
