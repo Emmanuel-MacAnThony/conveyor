@@ -15,6 +15,10 @@ import java.util.Optional;
  * @param leaseExpiresAt when the current worker's lease runs out, judged by the queue's
  *                clock. Empty unless LEASED. Heartbeats push it forward; once it passes,
  *                the job is handed to another worker.
+ * @param retryAt when a job waiting to retry goes back in the line. Empty unless RETRY_WAIT.
+ * @param result  what the handler returned, once SUCCEEDED.
+ * @param lastError why the latest attempt failed (the handler's reason), kept through
+ *                retries so the customer can see why a job is waiting or failed.
  * @param run     how many times the customer has started this job (1, then +1 per re-run).
  *                Part of the webhook event id, so a re-run's result isn't mistaken for a
  *                repeat of the earlier one.
@@ -31,6 +35,9 @@ public record Job(
         int maxAttempts,
         long leaseNumber,
         Optional<Instant> leaseExpiresAt,
+        Optional<Instant> retryAt,
+        Optional<String> result,
+        Optional<String> lastError,
         int run,
         Instant createdAt) {
 
@@ -39,7 +46,8 @@ public record Job(
                              String function, String type, String payload,
                              int maxAttempts, Instant createdAt) {
         return new Job(id, account, idempotencyKey, function, type, payload,
-                JobStatus.QUEUED, 0, maxAttempts, 0, Optional.empty(), 1, createdAt);
+                JobStatus.QUEUED, 0, maxAttempts, 0, Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), 1, createdAt);
     }
 
     /**
@@ -57,7 +65,7 @@ public record Job(
         // otherwise be retried forever. A release (job never ran) gives the attempt back.
         return new Job(id, account, idempotencyKey, function, type, payload,
                 JobStatus.LEASED, attempts + 1, maxAttempts,
-                leaseNumber + 1, Optional.of(leaseExpiresAt), run, createdAt);
+                leaseNumber + 1, Optional.of(leaseExpiresAt), retryAt, result, lastError, run, createdAt);
     }
 
     /**
@@ -103,7 +111,8 @@ public record Job(
         }
         // Attempts and lease number stay put: a heartbeat is the same worker, same attempt.
         return new Job(id, account, idempotencyKey, function, type, payload,
-                status, attempts, maxAttempts, leaseNumber, Optional.of(expiresAt), run, createdAt);
+                status, attempts, maxAttempts, leaseNumber, Optional.of(expiresAt),
+                retryAt, result, lastError, run, createdAt);
     }
 
     /**
@@ -129,6 +138,74 @@ public record Job(
         // The lease number stays too; the next claim bumps it, voiding the dead worker's.
         JobStatus next = attempts < maxAttempts ? JobStatus.QUEUED : JobStatus.FAILED;
         return new Job(id, account, idempotencyKey, function, type, payload,
-                next, attempts, maxAttempts, leaseNumber, Optional.empty(), run, createdAt);
+                next, attempts, maxAttempts, leaseNumber, Optional.empty(),
+                retryAt, result, lastError, run, createdAt);
+    }
+
+    /** The handler finished: SUCCEEDED, with what it returned. */
+    public Job succeeded(String result) {
+        requireStatus(JobStatus.LEASED, "succeed");
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                JobStatus.SUCCEEDED, attempts, maxAttempts, leaseNumber, Optional.empty(),
+                Optional.empty(), Optional.of(result), lastError, run, createdAt);
+    }
+
+    /** The handler said this will never work: FAILED, with its reason. */
+    public Job failed(String reason) {
+        requireStatus(JobStatus.LEASED, "fail");
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                JobStatus.FAILED, attempts, maxAttempts, leaseNumber, Optional.empty(),
+                Optional.empty(), result, Optional.of(reason), run, createdAt);
+    }
+
+    /**
+     * The handler hit a temporary failure: RETRY_WAIT until {@code retryAt} if there are
+     * attempts left, FAILED if this was the last one.
+     */
+    public Job retryLater(String reason, Instant retryAt) {
+        requireStatus(JobStatus.LEASED, "retry");
+        // Attempts were counted at claim, so this one is already used up. None left means
+        // there's nothing to wait for: fail now rather than wait and then fail.
+        if (attempts >= maxAttempts) {
+            return failed(reason);
+        }
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                JobStatus.RETRY_WAIT, attempts, maxAttempts, leaseNumber, Optional.empty(),
+                Optional.of(retryAt), result, Optional.of(reason), run, createdAt);
+    }
+
+    /** The worker never ran the job: QUEUED again, with the attempt given back. */
+    public Job released() {
+        requireStatus(JobStatus.LEASED, "be released");
+        // The attempt was taken at claim; the job never ran, so it shouldn't count against it.
+        // The lease number stays: the next claim bumps it, voiding this worker's lease.
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                JobStatus.QUEUED, attempts - 1, maxAttempts, leaseNumber, Optional.empty(),
+                retryAt, result, lastError, run, createdAt);
+    }
+
+    /** True when this job is waiting to retry and its time has come by {@code now}. */
+    public boolean retryDue(Instant now) {
+        // Due at the retry time itself, the same "not before" rule as lease expiry.
+        return status == JobStatus.RETRY_WAIT && !now.isBefore(retryAt.orElseThrow());
+    }
+
+    /** This job's wait is over: QUEUED, ready to be claimed again. */
+    public Job requeued() {
+        requireStatus(JobStatus.RETRY_WAIT, "be requeued");
+        // lastError stays, so the customer can see why the job is on another attempt.
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                JobStatus.QUEUED, attempts, maxAttempts, leaseNumber, Optional.empty(),
+                Optional.empty(), result, lastError, run, createdAt);
+    }
+
+    /**
+     * Fails loudly on a move from the wrong status. The store checks the lease before any of
+     * these run, so reaching here in the wrong status is our bug, not the worker's.
+     */
+    private void requireStatus(JobStatus expected, String action) {
+        if (status != expected) {
+            throw new IllegalStateException("job " + id + " can't " + action + ": it's " + status);
+        }
     }
 }

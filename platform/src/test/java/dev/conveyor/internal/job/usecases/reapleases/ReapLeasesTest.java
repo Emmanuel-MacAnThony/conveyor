@@ -51,7 +51,8 @@ class ReapLeasesTest {
     /** A job on its {@code attempts}-th try of 3, leased until EXPIRY. */
     private static Job leased(int attempts) {
         return new Job(ID, "demo", Optional.empty(), "hash", "hash", "{}",
-                JobStatus.LEASED, attempts, 3, attempts, Optional.of(EXPIRY), 1, NOW);
+                JobStatus.LEASED, attempts, 3, attempts, Optional.of(EXPIRY),
+                Optional.empty(), Optional.empty(), Optional.empty(), 1, NOW);
     }
 
     // ──────────────────────────────────────────────────────────────────────────────
@@ -124,7 +125,7 @@ class ReapLeasesTest {
         // Expiry is judged by the queue's clock, the same one that set the lease.
         @Test
         void sweepsWithTheQueuesClock() {
-            when(store.reapExpired(NOW)).thenReturn(Result.ok(new Reaped(0, 0)));
+            when(store.reapExpired(NOW)).thenReturn(Result.ok(new Reaped(0, 0, 0)));
 
             new ReapLeases(store, CLOCK).reap();
 
@@ -133,9 +134,9 @@ class ReapLeasesTest {
 
         @Test
         void returnsWhatTheSweepDid() {
-            when(store.reapExpired(NOW)).thenReturn(Result.ok(new Reaped(2, 1)));
+            when(store.reapExpired(NOW)).thenReturn(Result.ok(new Reaped(2, 1, 0)));
 
-            assertThat(new ReapLeases(store, CLOCK).reap()).isEqualTo(Result.ok(new Reaped(2, 1)));
+            assertThat(new ReapLeases(store, CLOCK).reap()).isEqualTo(Result.ok(new Reaped(2, 1, 0)));
         }
 
         @Test
@@ -158,7 +159,7 @@ class ReapLeasesTest {
             Job job = submit(3);
             claim(EXPIRY);
 
-            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(1, 0));
+            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(1, 0, 0));
 
             Job again = claim(EXPIRY.plusSeconds(30)).orElseThrow();
             assertThat(again.id()).isEqualTo(job.id());
@@ -184,7 +185,7 @@ class ReapLeasesTest {
             Job job = submit(1);
             claim(EXPIRY);
 
-            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(0, 1));
+            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(0, 1, 0));
 
             assertThat(stored(job.id()).status()).isEqualTo(JobStatus.FAILED);
             assertThat(claim(EXPIRY.plusSeconds(30))).isEmpty();
@@ -195,7 +196,7 @@ class ReapLeasesTest {
             Job job = submit(3);
             Job leased = claim(EXPIRY).orElseThrow();
 
-            assertThat(reap(EXPIRY.minusSeconds(1))).isEqualTo(new Reaped(0, 0));
+            assertThat(reap(EXPIRY.minusSeconds(1))).isEqualTo(new Reaped(0, 0, 0));
             assertThat(stored(job.id())).isEqualTo(leased);
         }
 
@@ -204,7 +205,7 @@ class ReapLeasesTest {
         void aWaitingJobIsNotAddedToItsLineAgain() {
             submit(3);
 
-            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(0, 0));
+            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(0, 0, 0));
 
             assertThat(claim(EXPIRY)).isPresent();
             assertThat(claim(EXPIRY)).isEmpty();
@@ -217,7 +218,7 @@ class ReapLeasesTest {
             claim(EXPIRY);
 
             reap(EXPIRY);
-            assertThat(reap(EXPIRY.plusSeconds(10))).isEqualTo(new Reaped(0, 0));
+            assertThat(reap(EXPIRY.plusSeconds(10))).isEqualTo(new Reaped(0, 0, 0));
 
             assertThat(claim(EXPIRY.plusSeconds(30))).isPresent();
             assertThat(claim(EXPIRY.plusSeconds(30))).isEmpty();
@@ -232,7 +233,7 @@ class ReapLeasesTest {
             claim(EXPIRY);
             claim(EXPIRY);
 
-            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(2, 1));
+            assertThat(reap(EXPIRY)).isEqualTo(new Reaped(2, 1, 0));
         }
 
         private Job submit(int maxAttempts) {
@@ -243,6 +244,94 @@ class ReapLeasesTest {
 
         private Optional<Job> claim(Instant leaseExpiresAt) {
             return switch (store.claimNext("demo", "hash", leaseExpiresAt)) {
+                case Ok(Optional<Job> job) -> job;
+                case Err(StoreError error) -> throw new AssertionError("in-memory store failed: " + error);
+            };
+        }
+
+        private Reaped reap(Instant now) {
+            return switch (store.reapExpired(now)) {
+                case Ok(Reaped reaped) -> reaped;
+                case Err(StoreError error) -> throw new AssertionError("in-memory store failed: " + error);
+            };
+        }
+
+        private Job stored(JobId id) {
+            return switch (store.get(id)) {
+                case Ok(Optional<Job> job) -> job.orElseThrow();
+                case Err(StoreError error) -> throw new AssertionError("in-memory store failed: " + error);
+            };
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────────
+    /** The sweep's second job: putting jobs whose retry wait is over back in the line. */
+    @Nested
+    class Retries {
+
+        private static final Instant RETRY_AT = NOW.plusSeconds(15);
+
+        private final InMemoryJobStore store = new InMemoryJobStore(0, 1);
+
+        @Test
+        void aRetryNotYetDueStaysWaiting() {
+            Job job = waitingToRetry();
+
+            assertThat(reap(RETRY_AT.minusSeconds(1))).isEqualTo(new Reaped(0, 0, 0));
+            assertThat(stored(job.id()).status()).isEqualTo(JobStatus.RETRY_WAIT);
+            assertThat(claim()).isEmpty();
+        }
+
+        @Test
+        void aDueRetryGoesBackInTheLine() {
+            Job job = waitingToRetry();
+
+            assertThat(reap(RETRY_AT)).isEqualTo(new Reaped(0, 0, 1));
+
+            assertThat(stored(job.id()).status()).isEqualTo(JobStatus.QUEUED);
+            assertThat(claim().orElseThrow().id()).isEqualTo(job.id());
+        }
+
+        // Jobs that waited patiently aren't pushed back by one coming back from a retry.
+        @Test
+        void aDueRetryGoesToTheBackOfTheLine() {
+            Job retrying = waitingToRetry();
+            Job waiting = submit();
+
+            reap(RETRY_AT);
+
+            assertThat(claim().orElseThrow().id()).isEqualTo(waiting.id());
+            assertThat(claim().orElseThrow().id()).isEqualTo(retrying.id());
+        }
+
+        @Test
+        void sweepingTwicePutsARetryBackOnce() {
+            waitingToRetry();
+
+            reap(RETRY_AT);
+            assertThat(reap(RETRY_AT.plusSeconds(10))).isEqualTo(new Reaped(0, 0, 0));
+
+            assertThat(claim()).isPresent();
+            assertThat(claim()).isEmpty();
+        }
+
+        /** A job claimed, then reported "try again" with its retry due at RETRY_AT. */
+        private Job waitingToRetry() {
+            submit();
+            Job claimed = claim().orElseThrow();
+            store.record(claimed.id(), "demo", claimed.leaseNumber(), NOW.plusSeconds(1),
+                    job -> job.retryLater("handler returned 503", RETRY_AT));
+            return claimed;
+        }
+
+        private Job submit() {
+            Job job = Job.queued(store.nextId(), "demo", Optional.empty(), "hash", "hash", "{}", 3, NOW);
+            store.insert(job);
+            return job;
+        }
+
+        private Optional<Job> claim() {
+            return switch (store.claimNext("demo", "hash", NOW.plusSeconds(3600))) {
                 case Ok(Optional<Job> job) -> job;
                 case Err(StoreError error) -> throw new AssertionError("in-memory store failed: " + error);
             };
@@ -281,7 +370,7 @@ class ReapLeasesTest {
             Job a = claim().orElseThrow();                              // worker A, lease 1, then silence
 
             clock.set(NOW.plusSeconds(30));
-            assertThat(reaper.reap()).isEqualTo(Result.ok(new Reaped(1, 0)));
+            assertThat(reaper.reap()).isEqualTo(Result.ok(new Reaped(1, 0, 0)));
 
             Job b = claim().orElseThrow();                              // worker B, lease 2
             assertThat(b.id()).isEqualTo(a.id());
@@ -301,7 +390,7 @@ class ReapLeasesTest {
             for (int second = 10; second <= 120; second += 10) {
                 clock.set(NOW.plusSeconds(second));
                 heartbeat.beat(new HeartbeatCommand("demo", job.id(), 1));
-                assertThat(reaper.reap()).as("sweep at %ds", second).isEqualTo(Result.ok(new Reaped(0, 0)));
+                assertThat(reaper.reap()).as("sweep at %ds", second).isEqualTo(Result.ok(new Reaped(0, 0, 0)));
             }
         }
 
@@ -313,7 +402,7 @@ class ReapLeasesTest {
             for (int attempt = 1; attempt <= 3; attempt++) {
                 claim().orElseThrow();
                 clock.set(clock.instant().plusSeconds(30));
-                Reaped expected = attempt < 3 ? new Reaped(1, 0) : new Reaped(0, 1);
+                Reaped expected = attempt < 3 ? new Reaped(1, 0, 0) : new Reaped(0, 1, 0);
                 assertThat(reaper.reap()).as("sweep after attempt %d", attempt).isEqualTo(Result.ok(expected));
             }
 

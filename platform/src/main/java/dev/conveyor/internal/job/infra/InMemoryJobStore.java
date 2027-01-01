@@ -9,6 +9,7 @@ import dev.conveyor.internal.job.usecases.getjob.GetJobStore;
 import dev.conveyor.internal.job.usecases.heartbeat.HeartbeatStore;
 import dev.conveyor.internal.job.usecases.reapleases.ReapLeasesStore;
 import dev.conveyor.internal.job.usecases.reapleases.Reaped;
+import dev.conveyor.internal.job.usecases.reportjob.ReportJobStore;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore;
 import dev.conveyor.pkg.Result;
 
@@ -19,6 +20,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 /**
  * One shard held in memory. Everything is lost on restart, which is fine until it is
@@ -27,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Implements each use case's store interface as those use cases arrive.
  */
 public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobStore, HeartbeatStore,
-        ReapLeasesStore {
+        ReapLeasesStore, ReportJobStore {
 
     /** Keys are scoped per account, so the lookup is by both. */
     private record AccountKey(String account, String key) {}
@@ -112,65 +114,98 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
     @Override
     public Result<Extension, StoreError> extendLease(JobId id, String account, long leaseNumber,
                                                      Instant now, Instant newExpiry) {
-        // Check and extend must be one step. Done as read-then-write, the reaper could put
-        // the job back in the line between our check and our write, and we'd extend a lease
-        // on a job another worker is about to claim. computeIfPresent runs the whole lambda
-        // while holding this job's entry, so nothing else touches the job meanwhile.
-        // The lambda can only return the job, so the answer for the caller goes out on the side.
-        AtomicReference<Extension> answer = new AtomicReference<>(new Extension.Refused("no such job"));
-        jobs.computeIfPresent(id, (unused, job) -> {
-            if (!job.account().equals(account)) {
-                return job;     // another customer's job: answer as if it doesn't exist
-            }
-            Optional<String> problem = job.leaseProblem(leaseNumber, now);
-            if (problem.isPresent()) {
-                answer.set(new Extension.Refused(problem.get()));
-                return job;
-            }
-            answer.set(new Extension.Extended(newExpiry));
-            return job.leaseExtendedTo(newExpiry);
+        return Result.ok(switch (applyIfHeld(id, account, leaseNumber, now, job -> job.leaseExtendedTo(newExpiry))) {
+            case Recording.Recorded recorded -> new Extension.Extended(newExpiry);
+            case Recording.Refused refused -> new Extension.Refused(refused.reason());
         });
-        return Result.ok(answer.get());
     }
 
     @Override
     public Result<Reaped, StoreError> reapExpired(Instant now) {
         int requeued = 0;
         int failed = 0;
-        // Checks every job. Fine in memory; the disk store can keep leases sorted by expiry
-        // and look only at the front.
+        int retried = 0;
+        // Checks every job. Fine in memory; the disk store can keep leases and retries sorted
+        // by time and look only at the front.
         for (JobId id : jobs.keySet()) {
-            // The loop only lists ids; the expiry check happens inside the atomic step, so no
-            // heartbeat can extend the lease between our check and our write.
-            AtomicReference<Job> taken = new AtomicReference<>();
-            jobs.computeIfPresent(id, (unused, job) -> {
-                if (!job.leaseExpired(now)) {
-                    return job;
+            // The loop only lists ids; the checks happen inside the atomic step, so no
+            // heartbeat or report can change the job between our check and our write.
+            AtomicReference<Job> before = new AtomicReference<>();
+            Job after = jobs.computeIfPresent(id, (unused, job) -> {
+                if (job.leaseExpired(now)) {
+                    before.set(job);
+                    return job.reaped();
                 }
-                Job reaped = job.reaped();
-                taken.set(reaped);
-                return reaped;
+                if (job.retryDue(now)) {
+                    before.set(job);
+                    return job.requeued();
+                }
+                return job;
             });
-
-            Job reaped = taken.get();
-            if (reaped == null) {
-                continue;
+            if (before.get() == null) {
+                continue;     // nothing to do for this job
             }
-            if (reaped.status() == JobStatus.QUEUED) {
+
+            if (after.status() == JobStatus.QUEUED) {
                 // After the update, never inside it: the job must be QUEUED in `jobs` before
-                // its id is in a line, or a claimer could take an id whose job is still LEASED.
-                enqueue(reaped);
+                // its id is in a line, or a claimer could take an id whose job isn't waiting.
+                enqueue(after);
+            }
+            // Counted apart because they mean different things: dead workers vs planned retries.
+            if (before.get().status() == JobStatus.RETRY_WAIT) {
+                retried++;
+            } else if (after.status() == JobStatus.QUEUED) {
                 requeued++;
             } else {
                 failed++;
             }
         }
-        return Result.ok(new Reaped(requeued, failed));
+        return Result.ok(new Reaped(requeued, failed, retried));
+    }
+
+    @Override
+    public Result<Recording, StoreError> record(JobId id, String account, long leaseNumber, Instant now,
+                                                UnaryOperator<Job> change) {
+        Recording recording = applyIfHeld(id, account, leaseNumber, now, change);
+        // A released job is QUEUED again: back of the line, after the update (see enqueue).
+        if (recording instanceof Recording.Recorded(Job job) && job.status() == JobStatus.QUEUED) {
+            enqueue(job);
+        }
+        return Result.ok(recording);
     }
 
     @Override
     public Result<Optional<Job>, StoreError> get(JobId id) {
         return Result.ok(Optional.ofNullable(jobs.get(id)));
+    }
+
+    /**
+     * Applies {@code change} only if this account's job is still held on {@code leaseNumber} at
+     * {@code now}. Used by heartbeats and reports, which both act for the worker holding a job.
+     *
+     * <p>Check and change must be one step. Done as read-then-write, the reaper could take the
+     * job back between our check and our write, and we'd change a job another worker is about
+     * to claim. computeIfPresent runs the whole lambda while holding this job's entry, so
+     * nothing else touches the job meanwhile. The lambda can only return the job, so the
+     * answer for the caller goes out on the side.
+     */
+    private Recording applyIfHeld(JobId id, String account, long leaseNumber, Instant now,
+                                  UnaryOperator<Job> change) {
+        AtomicReference<Recording> answer = new AtomicReference<>(new Recording.Refused("no such job"));
+        jobs.computeIfPresent(id, (unused, job) -> {
+            if (!job.account().equals(account)) {
+                return job;     // another customer's job: answer as if it doesn't exist
+            }
+            Optional<String> problem = job.leaseProblem(leaseNumber, now);
+            if (problem.isPresent()) {
+                answer.set(new Recording.Refused(problem.get()));
+                return job;
+            }
+            Job changed = change.apply(job);
+            answer.set(new Recording.Recorded(changed));
+            return changed;
+        });
+        return answer.get();
     }
 
     /**

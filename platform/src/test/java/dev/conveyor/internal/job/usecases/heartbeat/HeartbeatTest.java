@@ -50,7 +50,8 @@ class HeartbeatTest {
     /** A job leased with lease #1 until EXPIRY. */
     private static Job leased() {
         return new Job(ID, "demo", Optional.empty(), "hash", "hash", "{}",
-                JobStatus.LEASED, 1, 5, 1, Optional.of(EXPIRY), 1, NOW);
+                JobStatus.LEASED, 1, 5, 1, Optional.of(EXPIRY),
+                Optional.empty(), Optional.empty(), Optional.empty(), 1, NOW);
     }
 
     // ──────────────────────────────────────────────────────────────────────────────
@@ -73,7 +74,8 @@ class HeartbeatTest {
         @Test
         void anOldLeaseNumberIsRefused() {
             Job reclaimed = new Job(ID, "demo", Optional.empty(), "hash", "hash", "{}",
-                    JobStatus.LEASED, 2, 5, 2, Optional.of(EXPIRY), 1, NOW);
+                    JobStatus.LEASED, 2, 5, 2, Optional.of(EXPIRY),
+                    Optional.empty(), Optional.empty(), Optional.empty(), 1, NOW);
 
             assertThat(reclaimed.leaseProblem(1, NOW)).contains("lease 1 is not the current lease (2)");
         }

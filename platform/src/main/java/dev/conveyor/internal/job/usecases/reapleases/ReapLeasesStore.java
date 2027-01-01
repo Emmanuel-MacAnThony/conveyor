@@ -16,7 +16,8 @@ public interface ReapLeasesStore {
 
     /**
      * Takes back every LEASED job whose lease has run out by {@code now}: back to QUEUED at
-     * the back of its line if it has attempts left, otherwise FAILED.
+     * the back of its line if it has attempts left, otherwise FAILED. Also puts every
+     * RETRY_WAIT job whose wait is over by {@code now} at the back of its line.
      */
     Result<Reaped, StoreError> reapExpired(Instant now);
 }
