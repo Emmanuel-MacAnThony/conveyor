@@ -72,4 +72,38 @@ public record Job(
                 && type.equals(other.type)
                 && payload.equals(other.payload);
     }
+
+    /**
+     * Why a heartbeat for {@code leaseNumber} arriving at {@code now} must be refused, or
+     * empty if it's valid. A lease is dead the moment its expiry passes, whether or not the
+     * reaper has taken the job back yet, so every part of the queue agrees on who owns it.
+     */
+    public Optional<String> leaseProblem(long leaseNumber, Instant now) {
+        if (status != JobStatus.LEASED) {
+            return Optional.of("job is " + status + ", not leased");
+        }
+        // A newer claim replaced this lease: the caller is a worker that froze, lost the
+        // job, and woke up while someone else runs it.
+        if (leaseNumber != this.leaseNumber) {
+            return Optional.of("lease " + leaseNumber + " is not the current lease (" + this.leaseNumber + ")");
+        }
+        // Strictly before: at the expiry instant itself the lease is already over, so a
+        // heartbeat and the reaper can never both think they won the same instant.
+        Instant expiry = leaseExpiresAt.orElseThrow();
+        if (!now.isBefore(expiry)) {
+            return Optional.of("lease expired at " + expiry);
+        }
+        return Optional.empty();
+    }
+
+    /** This job with its lease pushed out to {@code expiresAt}. Nothing else changes. */
+    public Job leaseExtendedTo(Instant expiresAt) {
+        // Callers check leaseProblem first; extending a job nobody holds would be our bug.
+        if (status != JobStatus.LEASED) {
+            throw new IllegalStateException("job " + id + " can't have its lease extended: it's " + status);
+        }
+        // Attempts and lease number stay put: a heartbeat is the same worker, same attempt.
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                status, attempts, maxAttempts, leaseNumber, Optional.of(expiresAt), run, createdAt);
+    }
 }

@@ -5,6 +5,7 @@ import dev.conveyor.internal.job.domain.JobId;
 import dev.conveyor.internal.job.usecases.StoreError;
 import dev.conveyor.internal.job.usecases.claimjob.ClaimJobStore;
 import dev.conveyor.internal.job.usecases.getjob.GetJobStore;
+import dev.conveyor.internal.job.usecases.heartbeat.HeartbeatStore;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore;
 import dev.conveyor.pkg.Result;
 
@@ -14,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * One shard held in memory. Everything is lost on restart, which is fine until it is
@@ -21,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Implements each use case's store interface as those use cases arrive.
  */
-public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobStore {
+public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobStore, HeartbeatStore {
 
     /** Keys are scoped per account, so the lookup is by both. */
     private record AccountKey(String account, String key) {}
@@ -100,6 +102,30 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
         // atomically, so a heartbeat or the reaper touching the same job can't interleave.
         Job claimed = jobs.computeIfPresent(id, (unused, job) -> job.claimed(leaseExpiresAt));
         return Result.ok(Optional.ofNullable(claimed));
+    }
+
+    @Override
+    public Result<Extension, StoreError> extendLease(JobId id, String account, long leaseNumber,
+                                                     Instant now, Instant newExpiry) {
+        // Check and extend must be one step. Done as read-then-write, the reaper could put
+        // the job back in the line between our check and our write, and we'd extend a lease
+        // on a job another worker is about to claim. computeIfPresent runs the whole lambda
+        // while holding this job's entry, so nothing else touches the job meanwhile.
+        // The lambda can only return the job, so the answer for the caller goes out on the side.
+        AtomicReference<Extension> answer = new AtomicReference<>(new Extension.Refused("no such job"));
+        jobs.computeIfPresent(id, (unused, job) -> {
+            if (!job.account().equals(account)) {
+                return job;     // another customer's job: answer as if it doesn't exist
+            }
+            Optional<String> problem = job.leaseProblem(leaseNumber, now);
+            if (problem.isPresent()) {
+                answer.set(new Extension.Refused(problem.get()));
+                return job;
+            }
+            answer.set(new Extension.Extended(newExpiry));
+            return job.leaseExtendedTo(newExpiry);
+        });
+        return Result.ok(answer.get());
     }
 
     @Override
