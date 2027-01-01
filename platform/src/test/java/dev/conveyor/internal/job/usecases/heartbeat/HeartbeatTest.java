@@ -4,6 +4,7 @@ import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
 import dev.conveyor.internal.job.domain.JobStatus;
 import dev.conveyor.internal.job.infra.InMemoryJobStore;
+import dev.conveyor.internal.job.usecases.MovableClock;
 import dev.conveyor.internal.job.usecases.StoreError;
 import dev.conveyor.internal.job.usecases.StoreError.Unavailable;
 import dev.conveyor.internal.job.usecases.claimjob.ClaimJob;
@@ -24,7 +25,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Optional;
 
@@ -267,35 +267,6 @@ class HeartbeatTest {
                 case Ok(Optional<Job> claimed) -> claimed.orElseThrow();
                 case Err(var error) -> throw new AssertionError("claim failed: " + error);
             };
-        }
-    }
-
-    /** A clock the test moves by hand, so "30 seconds later" takes no real time. */
-    static final class MovableClock extends Clock {
-
-        private Instant now;
-
-        MovableClock(Instant now) {
-            this.now = now;
-        }
-
-        void set(Instant now) {
-            this.now = now;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
         }
     }
 }

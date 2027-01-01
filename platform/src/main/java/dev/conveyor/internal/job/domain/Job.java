@@ -87,11 +87,10 @@ public record Job(
         if (leaseNumber != this.leaseNumber) {
             return Optional.of("lease " + leaseNumber + " is not the current lease (" + this.leaseNumber + ")");
         }
-        // Strictly before: at the expiry instant itself the lease is already over, so a
-        // heartbeat and the reaper can never both think they won the same instant.
-        Instant expiry = leaseExpiresAt.orElseThrow();
-        if (!now.isBefore(expiry)) {
-            return Optional.of("lease expired at " + expiry);
+        // The same rule the reaper uses, so a job is never both alive to a heartbeat and
+        // expired to the reaper.
+        if (leaseExpired(now)) {
+            return Optional.of("lease expired at " + leaseExpiresAt.orElseThrow());
         }
         return Optional.empty();
     }
@@ -105,5 +104,31 @@ public record Job(
         // Attempts and lease number stay put: a heartbeat is the same worker, same attempt.
         return new Job(id, account, idempotencyKey, function, type, payload,
                 status, attempts, maxAttempts, leaseNumber, Optional.of(expiresAt), run, createdAt);
+    }
+
+    /**
+     * True when this job is LEASED and its lease has run out by {@code now}. Same rule as
+     * {@link #leaseProblem}: at the expiry instant itself the lease is already over.
+     */
+    public boolean leaseExpired(Instant now) {
+        // Strictly before counts as alive: at the expiry instant itself the lease is over,
+        // so a heartbeat and the reaper can never both win the same instant.
+        return status == JobStatus.LEASED && !now.isBefore(leaseExpiresAt.orElseThrow());
+    }
+
+    /**
+     * This job, taken back from a worker whose lease ran out: QUEUED again if it has attempts
+     * left, FAILED if not.
+     */
+    public Job reaped() {
+        if (status != JobStatus.LEASED) {
+            throw new IllegalStateException("job " + id + " can't be reaped: it's " + status);
+        }
+        // Attempts stay as they are: the attempt was counted at claim, and the worker died
+        // on it. So a job that kills every worker runs out of attempts and stops here.
+        // The lease number stays too; the next claim bumps it, voiding the dead worker's.
+        JobStatus next = attempts < maxAttempts ? JobStatus.QUEUED : JobStatus.FAILED;
+        return new Job(id, account, idempotencyKey, function, type, payload,
+                next, attempts, maxAttempts, leaseNumber, Optional.empty(), run, createdAt);
     }
 }

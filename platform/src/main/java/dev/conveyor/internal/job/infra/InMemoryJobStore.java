@@ -2,10 +2,13 @@ package dev.conveyor.internal.job.infra;
 
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
+import dev.conveyor.internal.job.domain.JobStatus;
 import dev.conveyor.internal.job.usecases.StoreError;
 import dev.conveyor.internal.job.usecases.claimjob.ClaimJobStore;
 import dev.conveyor.internal.job.usecases.getjob.GetJobStore;
 import dev.conveyor.internal.job.usecases.heartbeat.HeartbeatStore;
+import dev.conveyor.internal.job.usecases.reapleases.ReapLeasesStore;
+import dev.conveyor.internal.job.usecases.reapleases.Reaped;
 import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore;
 import dev.conveyor.pkg.Result;
 
@@ -23,7 +26,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Implements each use case's store interface as those use cases arrive.
  */
-public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobStore, HeartbeatStore {
+public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobStore, HeartbeatStore,
+        ReapLeasesStore {
 
     /** Keys are scoped per account, so the lookup is by both. */
     private record AccountKey(String account, String key) {}
@@ -126,6 +130,41 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
             return job.leaseExtendedTo(newExpiry);
         });
         return Result.ok(answer.get());
+    }
+
+    @Override
+    public Result<Reaped, StoreError> reapExpired(Instant now) {
+        int requeued = 0;
+        int failed = 0;
+        // Checks every job. Fine in memory; the disk store can keep leases sorted by expiry
+        // and look only at the front.
+        for (JobId id : jobs.keySet()) {
+            // The loop only lists ids; the expiry check happens inside the atomic step, so no
+            // heartbeat can extend the lease between our check and our write.
+            AtomicReference<Job> taken = new AtomicReference<>();
+            jobs.computeIfPresent(id, (unused, job) -> {
+                if (!job.leaseExpired(now)) {
+                    return job;
+                }
+                Job reaped = job.reaped();
+                taken.set(reaped);
+                return reaped;
+            });
+
+            Job reaped = taken.get();
+            if (reaped == null) {
+                continue;
+            }
+            if (reaped.status() == JobStatus.QUEUED) {
+                // After the update, never inside it: the job must be QUEUED in `jobs` before
+                // its id is in a line, or a claimer could take an id whose job is still LEASED.
+                enqueue(reaped);
+                requeued++;
+            } else {
+                failed++;
+            }
+        }
+        return Result.ok(new Reaped(requeued, failed));
     }
 
     @Override
