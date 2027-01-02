@@ -1,5 +1,6 @@
-package dev.conveyor.internal.api.rest;
+package dev.conveyor.internal.api.rest.jobs;
 
+import dev.conveyor.internal.api.rest.common.ApiError;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobStatus;
@@ -19,7 +20,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
-import static dev.conveyor.internal.api.rest.SubmitJobController.DEMO_ACCOUNT;
+import static dev.conveyor.internal.api.rest.jobs.SubmitJobController.DEMO_ACCOUNT;
 
 /**
  * {@code GET /jobs/{id}}. Translates HTTP into a GetJob call and the result back into HTTP.

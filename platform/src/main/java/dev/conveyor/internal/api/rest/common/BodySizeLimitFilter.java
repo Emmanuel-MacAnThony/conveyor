@@ -1,4 +1,4 @@
-package dev.conveyor.internal.api.rest;
+package dev.conveyor.internal.api.rest.common;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;

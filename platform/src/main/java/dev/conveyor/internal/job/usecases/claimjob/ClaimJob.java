@@ -30,6 +30,40 @@ public class ClaimJob {
         this.clock = clock;
     }
 
+    /**
+     * Like {@link #claim}, but if nothing is waiting, holds on until a job arrives or
+     * {@code maxWait} passes (long polling). An idle worker gets a new job the moment it's
+     * added, without asking over and over.
+     */
+    public Result<Optional<Job>, ClaimError> claimWaiting(ClaimJobQuery query, Duration maxWait) {
+        // Real elapsed time, not the clock: the clock is for lease times (and is fixed in
+        // tests); how long a request has been waiting is wall time on this machine.
+        long deadline = System.nanoTime() + maxWait.toNanos();
+        while (true) {
+            // Read the line's version BEFORE trying. If a job arrives after this read, the
+            // version moves and the wait below returns at once, so it can't be slept through.
+            long seen = store.lineVersion(query.account(), query.function());
+            Result<Optional<Job>, ClaimError> result = claim(query);
+            if (gotJobOrFailed(result)) {
+                return result;
+            }
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0 || Thread.currentThread().isInterrupted()) {
+                return result;     // waited long enough (or shutting down): "nothing"
+            }
+            // Woken when an id is added. Someone else may take it first; then we loop and wait
+            // again for whatever time is left.
+            store.awaitLineChange(query.account(), query.function(), seen, Duration.ofNanos(remaining));
+        }
+    }
+
+    private static boolean gotJobOrFailed(Result<Optional<Job>, ClaimError> result) {
+        return switch (result) {
+            case Ok(Optional<Job> job) -> job.isPresent();
+            case Err(ClaimError error) -> true;
+        };
+    }
+
     public Result<Optional<Job>, ClaimError> claim(ClaimJobQuery query) {
         // The queue's clock decides when the lease ends, never the worker's: worker clocks
         // drift, and one running fast would keep jobs it should have lost.

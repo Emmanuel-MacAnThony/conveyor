@@ -1,4 +1,4 @@
-package dev.conveyor.internal.job.usecases.submitjob;
+package dev.conveyor.internal.job.usecases.enqueuejob;
 
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
@@ -6,13 +6,13 @@ import dev.conveyor.internal.job.usecases.StoreError;
 import dev.conveyor.pkg.Result;
 
 /**
- * What submitting a job needs from storage, and nothing more. Each use case declares its
+ * What storing a new job needs, and nothing more. Each use case declares its
  * own small interface like this; the real store implements all of them.
  *
- * <p>SubmitJobTest mocks this interface in its Logic tests and trusts the guarantees below.
+ * <p>EnqueueJobTest mocks this interface in its Logic tests and trusts the guarantees below.
  * Its Store tests prove them against the real store (in memory now, the disk log later).
  */
-public interface SubmitJobStore {
+public interface EnqueueJobStore {
 
     /** The next unused id on this shard and generation. Never the same id twice, even across threads. */
     JobId nextId();

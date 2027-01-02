@@ -12,7 +12,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  */
 @SpringBootApplication(scanBasePackages = {
         "dev.conveyor.apps.api",
-        "dev.conveyor.internal.api.rest"
+        "dev.conveyor.internal.api.rest.common",
+        "dev.conveyor.internal.api.rest.jobs"
 })
 public class ApiApplication {
 

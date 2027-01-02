@@ -1,4 +1,4 @@
-package dev.conveyor.internal.api.rest;
+package dev.conveyor.internal.api.rest.jobs;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;

@@ -1,7 +1,8 @@
 package dev.conveyor.internal.job.usecases.getjob;
 
 import dev.conveyor.apps.api.ApiApplication;
-import dev.conveyor.internal.api.rest.GetJobController;
+import dev.conveyor.apps.queue.RunningQueue;
+import dev.conveyor.internal.api.rest.jobs.GetJobController;
 import dev.conveyor.internal.job.domain.Job;
 import dev.conveyor.internal.job.domain.JobId;
 import dev.conveyor.internal.job.infra.InMemoryJobStore;
@@ -25,6 +26,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
@@ -169,7 +172,7 @@ class GetJobTest {
     class Http {
 
         /** Same reason as in SubmitJobTest: points the web test at the REST handlers only. */
-        @SpringBootApplication(scanBasePackages = "dev.conveyor.internal.api.rest")
+        @SpringBootApplication(scanBasePackages = {"dev.conveyor.internal.api.rest.common", "dev.conveyor.internal.api.rest.jobs"})
         static class WebLayer {
         }
 
@@ -256,6 +259,12 @@ class GetJobTest {
     @SpringBootTest(classes = ApiApplication.class)
     @AutoConfigureMockMvc
     class EndToEnd {
+
+        // A real queue behind the api: the job goes api → queue on submit and back on read.
+        @DynamicPropertySource
+        static void queue(DynamicPropertyRegistry registry) {
+            registry.add("queue.url", RunningQueue::url);
+        }
 
         @Autowired
         private MockMvcTester mvc;

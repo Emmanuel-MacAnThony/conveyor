@@ -10,9 +10,10 @@ import dev.conveyor.internal.job.usecases.heartbeat.HeartbeatStore;
 import dev.conveyor.internal.job.usecases.reapleases.ReapLeasesStore;
 import dev.conveyor.internal.job.usecases.reapleases.Reaped;
 import dev.conveyor.internal.job.usecases.reportjob.ReportJobStore;
-import dev.conveyor.internal.job.usecases.submitjob.SubmitJobStore;
+import dev.conveyor.internal.job.usecases.enqueuejob.EnqueueJobStore;
 import dev.conveyor.pkg.Result;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,7 +29,7 @@ import java.util.function.UnaryOperator;
  *
  * <p>Implements each use case's store interface as those use cases arrive.
  */
-public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobStore, HeartbeatStore,
+public class InMemoryJobStore implements EnqueueJobStore, GetJobStore, ClaimJobStore, HeartbeatStore,
         ReapLeasesStore, ReportJobStore {
 
     /** Keys are scoped per account, so the lookup is by both. */
@@ -56,6 +57,8 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
      * what makes claiming safe, with no lock of ours.
      */
     private final ConcurrentMap<FunctionKey, ConcurrentLinkedQueue<JobId>> ready = new ConcurrentHashMap<>();
+    /** One signal per line, for claims waiting on it. Bumped every time an id joins that line. */
+    private final ConcurrentMap<FunctionKey, LineSignal> signals = new ConcurrentHashMap<>();
 
     public InMemoryJobStore(int shard, long generation) {
         this.shard = shard;
@@ -109,6 +112,16 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
         // atomically, so a heartbeat or the reaper touching the same job can't interleave.
         Job claimed = jobs.computeIfPresent(id, (unused, job) -> job.claimed(leaseExpiresAt));
         return Result.ok(Optional.ofNullable(claimed));
+    }
+
+    @Override
+    public long lineVersion(String account, String function) {
+        return signal(new FunctionKey(account, function)).current();
+    }
+
+    @Override
+    public void awaitLineChange(String account, String function, long seenVersion, Duration maxWait) {
+        signal(new FunctionKey(account, function)).awaitChange(seenVersion, maxWait);
     }
 
     @Override
@@ -213,7 +226,15 @@ public class InMemoryJobStore implements SubmitJobStore, GetJobStore, ClaimJobSt
      * {@code jobs}, so any id a claimer takes from a line has a job behind it.
      */
     private void enqueue(Job job) {
-        ready.computeIfAbsent(new FunctionKey(job.account(), job.function()), unused -> new ConcurrentLinkedQueue<>())
-                .add(job.id());
+        FunctionKey key = new FunctionKey(job.account(), job.function());
+        ready.computeIfAbsent(key, unused -> new ConcurrentLinkedQueue<>()).add(job.id());
+        // After the add, never before: a claimer woken by the bump must find the id there.
+        // Every way into a line (submit, release, reap, retry) comes through here, so every
+        // one wakes waiting claims.
+        signal(key).bump();
+    }
+
+    private LineSignal signal(FunctionKey key) {
+        return signals.computeIfAbsent(key, unused -> new LineSignal());
     }
 }

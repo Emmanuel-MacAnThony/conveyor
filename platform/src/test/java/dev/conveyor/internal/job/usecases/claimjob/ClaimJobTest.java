@@ -9,8 +9,8 @@ import dev.conveyor.internal.job.usecases.StoreError.Unavailable;
 import dev.conveyor.internal.job.usecases.claimjob.ClaimError.StoreUnavailable;
 import dev.conveyor.internal.job.usecases.getjob.GetJob;
 import dev.conveyor.internal.job.usecases.getjob.GetJobQuery;
-import dev.conveyor.internal.job.usecases.submitjob.SubmitJob;
-import dev.conveyor.internal.job.usecases.submitjob.SubmitJobCommand;
+import dev.conveyor.internal.job.usecases.enqueuejob.EnqueueCommand;
+import dev.conveyor.internal.job.usecases.enqueuejob.EnqueueJob;
 import dev.conveyor.pkg.Result;
 import dev.conveyor.pkg.Result.Err;
 import dev.conveyor.pkg.Result.Ok;
@@ -21,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -44,6 +45,7 @@ import static org.mockito.Mockito.when;
  *   <li>{@link Logic}: what ClaimJob asks for and returns. The store is mocked.</li>
  *   <li>{@link Store}: the guarantee Logic takes on trust (each job handed out exactly
  *       once, oldest first, never to another account), proven against the real store.</li>
+ *   <li>{@link LongPoll}: a claim that waits for a job to arrive, against the real store.</li>
  *   <li>{@link Together}: submit, claim and read with the real use cases sharing one store.</li>
  * </ul>
  */
@@ -229,21 +231,152 @@ class ClaimJobTest {
     }
 
     // ──────────────────────────────────────────────────────────────────────────────
+    /**
+     * Waiting claims. These use real time, with short waits and generous margins, because
+     * waking up on time is exactly what's being tested.
+     */
+    @Nested
+    class LongPoll {
+
+        private static final Duration WAIT = Duration.ofMillis(300);
+
+        private final InMemoryJobStore store = new InMemoryJobStore(0, 1);
+        private final ClaimJob claimJob = new ClaimJob(store, CLOCK);
+
+        @Test
+        void aJobAlreadyWaitingIsReturnedAtOnce() {
+            submit("demo", "hash");
+            long start = System.nanoTime();
+
+            assertThat(claimWaiting(WAIT)).isPresent();
+            assertThat(millisSince(start)).isLessThan(100);
+        }
+
+        // The point of long polling: the job goes out when it arrives, not when the wait ends.
+        @Test
+        void aJobThatArrivesWhileWaitingIsReturnedStraightAway() {
+            submitLater(50, "demo", "hash");
+            long start = System.nanoTime();
+
+            assertThat(claimWaiting(Duration.ofSeconds(5))).isPresent();
+            assertThat(millisSince(start)).isLessThan(1_000);
+        }
+
+        @Test
+        void nothingArrivingMeansNothingAtTheLimit() {
+            long start = System.nanoTime();
+
+            assertThat(claimWaiting(WAIT)).isEmpty();
+            assertThat(millisSince(start)).isGreaterThanOrEqualTo(WAIT.toMillis() - 20);
+        }
+
+        // All three wake up; poll() still hands the one job to exactly one of them. The other
+        // two go back to waiting and get nothing at the limit.
+        @Test
+        void threeWaitingAndOneJobGivesItToExactlyOne() throws Exception {
+            List<Thread> waiters = new ArrayList<>();
+            ConcurrentLinkedQueue<Optional<Job>> answers = new ConcurrentLinkedQueue<>();
+            for (int i = 0; i < 3; i++) {
+                waiters.add(Thread.startVirtualThread(() -> answers.add(claimWaiting(Duration.ofMillis(600)))));
+            }
+            submitLater(100, "demo", "hash");
+
+            for (Thread waiter : waiters) {
+                waiter.join();
+            }
+            assertThat(answers).hasSize(3);
+            assertThat(answers).filteredOn(Optional::isPresent).hasSize(1);
+        }
+
+        // Each line has its own signal: another function's job, or another account's job for
+        // a function with the same name, is none of this waiter's business.
+        @Test
+        void aJobForAnotherFunctionOrAccountDoesNotEndTheWait() {
+            submitLater(50, "demo", "email");
+            submitLater(50, "acme", "hash");
+            long start = System.nanoTime();
+
+            assertThat(claimWaiting(WAIT)).isEmpty();
+            assertThat(millisSince(start)).isGreaterThanOrEqualTo(WAIT.toMillis() - 20);
+        }
+
+        // Every way back into the line goes through enqueue, so every one ends a wait. Release
+        // stands in for all of them (reap and retry use the same path).
+        @Test
+        void aReleasedJobEndsTheWait() {
+            submit("demo", "hash");
+            Job held = switch (claimJob.claim(new ClaimJobQuery("demo", "hash"))) {
+                case Ok(Optional<Job> job) -> job.orElseThrow();
+                case Err(var error) -> throw new AssertionError("claim failed: " + error);
+            };
+            Thread.startVirtualThread(() -> {
+                sleep(50);
+                store.record(held.id(), "demo", held.leaseNumber(), NOW.plusSeconds(1), Job::released);
+            });
+
+            assertThat(claimWaiting(Duration.ofSeconds(5)).map(Job::id)).contains(held.id());
+        }
+
+        // The lost wake-up: a job added after we looked but before we started waiting must
+        // not be slept through. The version we saw is already old, so the wait returns at once.
+        @Test
+        void aJobAddedBeforeTheWaitStartsIsNotSleptThrough() {
+            long seen = store.lineVersion("demo", "hash");
+            submit("demo", "hash");
+            long start = System.nanoTime();
+
+            store.awaitLineChange("demo", "hash", seen, Duration.ofSeconds(5));
+
+            assertThat(millisSince(start)).isLessThan(100);
+        }
+
+        private Optional<Job> claimWaiting(Duration wait) {
+            return switch (claimJob.claimWaiting(new ClaimJobQuery("demo", "hash"), wait)) {
+                case Ok(Optional<Job> job) -> job;
+                case Err(var error) -> throw new AssertionError("claim failed: " + error);
+            };
+        }
+
+        private void submit(String account, String function) {
+            store.insert(Job.queued(store.nextId(), account, Optional.empty(), function, function, "{}", 5, NOW));
+        }
+
+        private void submitLater(long millis, String account, String function) {
+            Thread.startVirtualThread(() -> {
+                sleep(millis);
+                submit(account, function);
+            });
+        }
+
+        private static void sleep(long millis) {
+            try {
+                Thread.sleep(millis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private static long millisSince(long startNanos) {
+            return (System.nanoTime() - startNanos) / 1_000_000;
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────────
     @Nested
     class Together {
 
         private final InMemoryJobStore store = new InMemoryJobStore(0, 1);
-        private final SubmitJob submitJob = new SubmitJob(store, CLOCK);
+        private final EnqueueJob enqueueJob = new EnqueueJob(store, CLOCK);
         private final ClaimJob claimJob = new ClaimJob(store, CLOCK);
         private final GetJob getJob = new GetJob(store);
 
         // What the customer sees: after a worker picks the job up, GET shows it running.
         @Test
         void aSubmittedJobCanBeClaimedAndThenReadsAsLeased() {
-            JobId id = switch (submitJob.submit(new SubmitJobCommand(
+            JobId id = switch (enqueueJob.enqueue(new EnqueueCommand(
                     "demo", Optional.empty(), "hash", "hash", Optional.of("{\"text\":\"hello\"}")))) {
-                case Ok(var accepted) -> accepted.id();
-                case Err(var error) -> throw new AssertionError("submit failed: " + error);
+                case Ok(var enqueued) -> enqueued.id();
+                case Err(var error) -> throw new AssertionError("enqueue failed: " + error);
             };
 
             Result<Optional<Job>, ClaimError> claimed = claimJob.claim(new ClaimJobQuery("demo", "hash"));

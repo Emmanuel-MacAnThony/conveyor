@@ -1,5 +1,6 @@
-package dev.conveyor.internal.api.rest;
+package dev.conveyor.internal.api.rest.jobs;
 
+import dev.conveyor.internal.api.rest.common.ApiError;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.conveyor.internal.job.domain.JobId;
 import dev.conveyor.internal.job.usecases.submitjob.Accepted;

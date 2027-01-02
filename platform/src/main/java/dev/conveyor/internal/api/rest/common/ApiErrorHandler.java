@@ -1,4 +1,4 @@
-package dev.conveyor.internal.api.rest;
+package dev.conveyor.internal.api.rest.common;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,11 +13,14 @@ import java.util.Locale;
 
 /**
  * Everything that doesn't come back as a Result: errors Spring raises before a handler
- * runs, and real bugs. All of them leave in our one error shape, ApiError, so customers
- * parse every error the same way.
+ * runs, and real bugs. All of them leave in our one error shape, ApiError, so every caller
+ * (customers, the api, agents) parses every error the same way.
+ *
+ * <p>Shared by the api and the queue. Public so the queue can import it by name without
+ * scanning the rest of this package (see QueueApplication).
  */
 @RestControllerAdvice
-class ApiErrorHandler {
+public class ApiErrorHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ApiErrorHandler.class);
 
